@@ -3,13 +3,15 @@ import { useState, useEffect } from "react";
 import { authenticate } from "../shopify.server.js";
 import { getActiveDiscount } from "../models/discount.server.js";
 import { getActivePlans } from "../models/plan.server.js";
-import { getActiveSubscription } from "../models/subscription.server.js";
+import { getActiveSubscription, dismissSubscriptionNotice } from "../models/subscription.server.js";
 import { getUsageTotal } from "../models/usage.server.js";
 import { subscribeToPlan } from "../services/subscribe.server.js";
 import { reportUsage } from "../services/usage.service.server.js";
-import { formatMoney } from "../index.js";
+import { formatMoney, formatMoneyNoDecimals, rewritePlanCapMentions } from "../index.js";
 import { PLANS, getPlanConfig } from "../config/billing.config.js";
 import { BILLING_CONFIG } from "../index.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
+import { BillingNotices } from "../components/BillingNotices.jsx";
 
 export async function loader({ request, params }) {
   const { session } = await authenticate.admin(request);
@@ -34,17 +36,37 @@ export async function loader({ request, params }) {
   ]);
 
   const usedCents = usedCentsRaw;
-  const capCents = dbPlan.usageCap ?? 0;
+  // Cap shown must reflect THIS subscription's actual enforced cap, not just
+  // the plan template — admin cap-updates set effectiveUsageCap per
+  // subscription (see prisma/schema/billing.prisma doc comment).
+  const capCents = (isCurrent && currentSub?.effectiveUsageCap != null)
+    ? currentSub.effectiveUsageCap
+    : dbPlan.usageCap ?? 0;
+  // The plan's marketing copy (description/billingNote/usageTerms/features)
+  // is static prose written once in seed data, so it can't auto-update when
+  // one merchant gets a cap override. Rewrite every literal mention of the
+  // plan's default cap ("$500") to this merchant's actual cap ("$1,200")
+  // so the page shows one consistent number, not two.
+  const hasCustomCap = isCurrent
+    && currentSub?.effectiveUsageCap != null
+    && currentSub.effectiveUsageCap !== (dbPlan.usageCap ?? 0);
+  const planDefaultCapText = formatMoneyNoDecimals(dbPlan.usageCap ?? 0, dbPlan.currency);
+  const effectiveCapText = formatMoneyNoDecimals(capCents, dbPlan.currency);
   const usagePercent = capCents > 0 ? Math.min((usedCents / capCents) * 100, 100) : 0;
   const isNearCap = usagePercent >= 80;
 
+  const rawPlan = {
+    ...dbPlan,
+    ...planConfig,
+    features: planConfig.features ?? dbPlan.metadata?.features ?? [],
+    description: planConfig.description ?? dbPlan.metadata?.description ?? "",
+    billingNote: planConfig.billingNote ?? dbPlan.metadata?.billingNote ?? "",
+    usageTerms: planConfig.usageTerms ?? dbPlan.metadata?.usageTerms ?? "",
+  };
+
   return {
     plan: {
-      ...dbPlan,
-      ...planConfig,
-      features: planConfig.features ?? dbPlan.metadata?.features ?? [],
-      billingNote: planConfig.billingNote ?? dbPlan.metadata?.billingNote ?? "",
-      usageTerms: planConfig.usageTerms ?? dbPlan.metadata?.usageTerms ?? "",
+      ...(hasCustomCap ? rewritePlanCapMentions(rawPlan, planDefaultCapText, effectiveCapText) : rawPlan),
       capFormatted: formatMoney(capCents, dbPlan.currency),
       planDiscount: planDiscount ? {
         percentage: planDiscount.percentage,
@@ -55,9 +77,11 @@ export async function loader({ request, params }) {
     isCurrent,
     currentSubscriptionStatus: currentSub?.status ?? null,
     currentPeriodEnd: currentSub?.currentPeriodEnd?.toISOString() ?? null,
+    notices: isCurrent ? (currentSub?.metadata?.notices ?? []) : [],
     usedCents,
     usedFormatted: formatMoney(usedCents, dbPlan.currency),
     capCents,
+    hasCustomCap,
     usagePercent: Math.round(usagePercent),
     isNearCap,
     isTestMode: BILLING_CONFIG.testMode,
@@ -68,6 +92,13 @@ export async function action({ request, params }) {
   const { admin, session } = await authenticate.admin(request);
   const formData = await request.formData();
   const intent = formData.get("intent");
+
+  if (intent === "dismissNotice") {
+    const currentSub = await getActiveSubscription(session.shop);
+    if (!currentSub) return { error: "No subscription found." };
+    await dismissSubscriptionNotice(currentSub.id, formData.get("noticeId"));
+    return { success: true };
+  }
 
   // Subscribe to plan
   if (!intent || intent === "subscribe") {
@@ -102,7 +133,7 @@ export async function action({ request, params }) {
 export default function UsagePlanPage() {
   const {
     plan, isCurrent, usedFormatted, usagePercent, isNearCap, isTestMode,
-    currentSubscriptionStatus, currentPeriodEnd,
+    currentSubscriptionStatus, currentPeriodEnd, notices,
   } = useLoaderData();
   const isCancelled = currentSubscriptionStatus === "CANCELLED";
   const navigate = useNavigate();
@@ -142,9 +173,15 @@ export default function UsagePlanPage() {
   }
 
   return (
-    <s-page heading={plan.name} back-action='{"url":"/app/billing","label":"All plans"}'>
+    <s-page heading={plan.name} back-action={JSON.stringify({ url: BILLING_ROUTES.PRICING, label: "All plans" })}>
       {fetcher.data?.error && (
         <s-banner tone="critical">{fetcher.data.error}</s-banner>
+      )}
+
+      {notices?.length > 0 && (
+        <s-box padding="none none base none">
+          <BillingNotices notices={notices} />
+        </s-box>
       )}
 
       <s-section>
@@ -200,7 +237,7 @@ export default function UsagePlanPage() {
                         <s-button
                           variant="secondary"
                           tone="critical"
-                          onClick={() => navigate("/app/billing/cancel")}
+                          href={BILLING_ROUTES.CANCEL}
                         >
                           Cancel subscription
                         </s-button>

@@ -28,6 +28,14 @@ api_version = "2026-04"
   topics = [ "app_subscriptions/update" ]
   uri = "/webhooks/app/subscriptions-update"
 
+  [[webhooks.subscriptions]]
+  topics = [ "app_subscriptions/approaching_capped_amount" ]
+  uri = "/webhooks/app/subscriptions-approaching-cap"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app_purchases_one_time/update" ]
+  uri = "/webhooks/app/purchases-one-time-update"
+
 [access_scopes]
 # Billing API requires no extra scopes — it uses the app's own credentials.
 # Add your app-specific scopes below (write_products was already here).

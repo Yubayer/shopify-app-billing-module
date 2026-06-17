@@ -1,7 +1,12 @@
-import { useLoaderData, useNavigate } from "react-router";
+import { useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server.js";
-import { getActiveSubscriptionWithDetails } from "../models/subscription.server.js";
+import {
+    getActiveSubscriptionWithDetails,
+    dismissSubscriptionNotice,
+} from "../models/subscription.server.js";
 import { PLAN_TYPE } from "../config/billing.config.js";
+import { BILLING_ROUTES, getPlanDetailPath } from "../config/routes.config.js";
+import { BillingNotices } from "../components/BillingNotices.jsx";
 
 export async function loader({ request }) {
     const { session } = await authenticate.admin(request);
@@ -9,19 +14,19 @@ export async function loader({ request }) {
     return { subscription };
 }
 
-// plan type → route path mapping
-// PLAN_TYPE constant গুলো underscore দিয়ে কিন্তু route এ hyphen
-function getPlanDetailPath(planType, planId) {
-    const typeToRoute = {
-        free: null,
-        recurring: "recurring",
-        one_time: "one-time",
-        usage: "usage",
-        hybrid: "hybrid",
-    };
-    const route = typeToRoute[planType];
-    if (!route) return null;
-    return `/app/plan-and-pricing/${route}/${planId}`;
+export async function action({ request }) {
+    const { session } = await authenticate.admin(request);
+    const formData = await request.formData();
+    const intent = formData.get("intent");
+
+    if (intent === "dismissNotice") {
+        const subscription = await getActiveSubscriptionWithDetails(session.shop);
+        if (!subscription) return { error: "No subscription found." };
+        await dismissSubscriptionNotice(subscription.id, formData.get("noticeId"));
+        return { success: true };
+    }
+
+    return { error: "Unknown intent." };
 }
 
 function StatusBadge({ status }) {
@@ -34,7 +39,6 @@ function StatusBadge({ status }) {
 
 export default function Home() {
     const { subscription } = useLoaderData();
-    const navigate = useNavigate();
 
     if (!subscription) {
         return (
@@ -45,7 +49,7 @@ export default function Home() {
                         <s-paragraph>
                             You're on the free plan. Upgrade anytime to unlock more features.
                         </s-paragraph>
-                        <s-button variant="primary" onClick={() => navigate("/app/plan-and-pricing")}>
+                        <s-button variant="primary" href={BILLING_ROUTES.PRICING}>
                             View plans
                         </s-button>
                     </s-stack>
@@ -61,6 +65,7 @@ export default function Home() {
 
     return (
         <s-page heading="Home">
+            <BillingNotices notices={subscription.notices} />
             <s-section heading="Your plan">
                 <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="base">
 
@@ -124,19 +129,21 @@ export default function Home() {
                                     </s-text>
                                 )}
 
-                                <s-button
-                                    variant="secondary"
-                                    onClick={() => { const path = getPlanDetailPath(plan.type, plan.id); if (path) navigate(path); }}
-                                >
-                                    View plan details
-                                </s-button>
+                                {getPlanDetailPath(plan.type, plan.id) && (
+                                    <s-button
+                                        variant="secondary"
+                                        href={getPlanDetailPath(plan.type, plan.id)}
+                                    >
+                                        View plan details
+                                    </s-button>
+                                )}
 
                                 {/* Cancel button — cancelled subscription এ দেখাবে না */}
                                 {!isCancelled && plan.type !== PLAN_TYPE.ONE_TIME && (
                                     <s-button
                                         variant="secondary"
                                         tone="critical"
-                                        onClick={() => navigate("/app/plan-and-pricing/cancel")}
+                                        href={BILLING_ROUTES.CANCEL}
                                     >
                                         Cancel subscription
                                     </s-button>
@@ -188,7 +195,7 @@ export default function Home() {
                         <s-box border="base" borderRadius="large" padding="base">
                             <s-stack gap="small">
                                 <s-heading>Manage</s-heading>
-                                <s-button variant="secondary" onClick={() => navigate("/app/plan-and-pricing")}>
+                                <s-button variant="secondary" href={BILLING_ROUTES.PRICING}>
                                     Change plan
                                 </s-button>
                             </s-stack>

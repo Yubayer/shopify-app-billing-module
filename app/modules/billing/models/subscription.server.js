@@ -61,6 +61,11 @@ export async function getActiveSubscriptionWithDetails(shop) {
 
   if (!subscription) return null;
 
+  // Per-subscription cap override (see effectiveUsageCap doc comment in
+  // prisma/schema/billing.prisma) — falls back to the plan's shared
+  // template cap for subscriptions created before this field existed.
+  const effectiveCap = subscription.effectiveUsageCap ?? subscription.plan.usageCap;
+
   // ── Merge PLANS config into plan ──────────────────────────────────────────
   const planConfig = getPlanConfig(subscription.plan.id) ?? {};
   const activeDiscount = subscription.plan.discounts?.[0] ?? null;
@@ -88,8 +93,11 @@ export async function getActiveSubscriptionWithDetails(shop) {
     recommended: planConfig.recommended ?? false,
     // Formatted
     priceFormatted: formatMoney(subscription.plan.price, subscription.plan.currency),
-    capFormatted:   subscription.plan.usageCap
-      ? formatMoney(subscription.plan.usageCap, subscription.plan.currency)
+    // This subscription's actual effective cap — NOT the plan template's,
+    // since an admin cap-update may have given this one merchant a
+    // different value than other subscribers on the same plan.
+    capFormatted:   effectiveCap
+      ? formatMoney(effectiveCap, subscription.plan.currency)
       : null,
     // Active discount
     activeDiscount: activeDiscount ? {
@@ -136,8 +144,8 @@ export async function getActiveSubscriptionWithDetails(shop) {
     usageTotal = result._sum.price ?? 0;
     usageTotalFormatted = formatMoney(usageTotal, subscription.plan.currency);
 
-    if (subscription.plan.usageCap !== null) {
-      usageRemaining = Math.max(0, subscription.plan.usageCap - usageTotal);
+    if (effectiveCap !== null) {
+      usageRemaining = Math.max(0, effectiveCap - usageTotal);
       usageRemainingFormatted = formatMoney(usageRemaining, subscription.plan.currency);
     }
   }
@@ -158,6 +166,9 @@ export async function getActiveSubscriptionWithDetails(shop) {
     gracePeriodEndsAt:    subscription.gracePeriodEndsAt?.toISOString()     ?? null,
     test:                 subscription.test,
     metadata:             subscription.metadata,
+    notices:              subscription.metadata?.notices ?? [],
+    pendingCapAmount:     subscription.pendingCapAmount,
+    pendingCapUpdatedAt:  subscription.pendingCapUpdatedAt?.toISOString() ?? null,
     createdAt:            subscription.createdAt.toISOString(),
     // Merged plan
     plan: mergedPlan,
@@ -172,12 +183,12 @@ export async function getActiveSubscriptionWithDetails(shop) {
     usage: subscription.plan.usageCapped ? {
       total:              usageTotal,
       totalFormatted:     usageTotalFormatted,
-      cap:                subscription.plan.usageCap,
+      cap:                effectiveCap,
       capFormatted:       mergedPlan.capFormatted,
       remaining:          usageRemaining,
       remainingFormatted: usageRemainingFormatted,
-      percentUsed:        subscription.plan.usageCap
-        ? Math.min(100, Math.round((usageTotal / subscription.plan.usageCap) * 100))
+      percentUsed:        effectiveCap
+        ? Math.min(100, Math.round((usageTotal / effectiveCap) * 100))
         : null,
     } : null,
   };
@@ -228,6 +239,56 @@ export async function updateSubscription(id, data) {
   return db.billingSubscription.update({
     where: { id },
     data: { ...data, updatedAt: new Date() },
+  });
+}
+
+/**
+ * ─── Billing Notices ──────────────────────────────────────────────────────────
+ * Generic, dismissible banners shown on the merchant-facing billing pages —
+ * stored in subscription.metadata.notices (reuses the existing JSON field,
+ * no migration needed). Used for things like "your usage cap update is
+ * pending approval", but the shape is generic enough to reuse for any future
+ * notification (e.g. "your trial was extended").
+ */
+
+/**
+ * @param {string} subscriptionId
+ * @param {{
+ *   type: string,           e.g. "CAP_PENDING_APPROVAL"
+ *   tone?: "info"|"warning"|"success"|"critical",
+ *   message: string,
+ *   actionUrl?: string,
+ *   actionLabel?: string,
+ * }} notice
+ */
+export async function addSubscriptionNotice(subscriptionId, notice) {
+  const subscription = await getSubscriptionById(subscriptionId);
+  if (!subscription) throw new Error(`Subscription not found: ${subscriptionId}`);
+
+  const existingNotices = subscription.metadata?.notices ?? [];
+  const newNotice = {
+    id: `${notice.type}-${Date.now()}`,
+    tone: "info",
+    createdAt: new Date().toISOString(),
+    ...notice,
+  };
+
+  return updateSubscription(subscriptionId, {
+    metadata: { ...subscription.metadata, notices: [...existingNotices, newNotice] },
+  });
+}
+
+/**
+ * @param {string} subscriptionId
+ * @param {string} noticeId
+ */
+export async function dismissSubscriptionNotice(subscriptionId, noticeId) {
+  const subscription = await getSubscriptionById(subscriptionId);
+  if (!subscription) throw new Error(`Subscription not found: ${subscriptionId}`);
+
+  const remaining = (subscription.metadata?.notices ?? []).filter((n) => n.id !== noticeId);
+  return updateSubscription(subscriptionId, {
+    metadata: { ...subscription.metadata, notices: remaining },
   });
 }
 

@@ -2,13 +2,16 @@
  * ─── Billing Admin — Single Shop ─────────────────────────────────────────────
  */
 import { useLoaderData, useActionData, useFetcher } from "react-router";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { requireBillingAdmin } from "../admin/auth.server.js";
-import { authenticate } from "../shopify.server.js";
+import { unauthenticated } from "../shopify.server.js";
 import { getActiveSubscriptionWithDetails } from "../models/subscription.server.js";
 import { getConfig } from "../models/billingConfig.server.js";
 import { getPlanConfig } from "../config/billing.config.js";
 import { formatMoney } from "../index.js";
+import { extendTrial } from "../services/trialExtend.server.js";
+import { updateCappedAmount } from "../services/capUpdate.server.js";
+import { addSubscriptionNotice } from "../models/subscription.server.js";
 import db from "../db.server.js";
 
 export async function loader({ request, params }) {
@@ -125,6 +128,29 @@ export async function action({ request, params }) {
     return { success: `Grace period extended by ${days} day(s) until ${endsAt.toLocaleDateString()}.` };
   }
 
+  if (intent === "extendTrial") {
+    const days = parseInt(formData.get("days") ?? "7", 10);
+
+    const sub = await db.billingSubscription.findFirst({
+      where: { shop, status: { notIn: ["CANCELLED", "EXPIRED"] } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!sub) return { error: "No subscription found to extend." };
+
+    try {
+      // Admin dashboard request isn't a Shopify-embedded request, so we can't
+      // use authenticate.admin(request) here — it has no session for `shop`.
+      // unauthenticated.admin(shop) uses the shop's stored offline token instead.
+      const { admin } = await unauthenticated.admin(shop);
+      const result = await extendTrial({ admin, shop, subscriptionId: sub.id, days });
+      return {
+        success: `Trial extended by ${days} day(s) — now ends ${result.trialEndsAt.toLocaleDateString()}.`,
+      };
+    } catch (err) {
+      return { error: err.message };
+    }
+  }
+
   if (intent === "updateCap") {
     const newCapDollars = parseFloat(formData.get("newCap") ?? "0");
     if (!newCapDollars || newCapDollars <= 0) return { error: "Enter a valid cap amount." };
@@ -134,11 +160,41 @@ export async function action({ request, params }) {
       orderBy: { createdAt: "desc" },
     });
     if (!sub) return { error: "No active subscription found." };
-    await db.billingPlan.update({
-      where: { id: sub.planId },
-      data: { usageCap: newCapCents },
-    });
-    return { success: `Cap updated to $${newCapDollars.toFixed(2)} in DB. Note: merchant must also approve via Shopify.` };
+
+    try {
+      // Same fix as extendTrial/cancelSub: admin dashboard isn't a
+      // Shopify-embedded request, use unauthenticated.admin(shop).
+      const { admin } = await unauthenticated.admin(shop);
+      const { confirmationUrl } = await updateCappedAmount({
+        admin, shop, subscriptionId: sub.id, newCapCents,
+      });
+
+      // Shopify requires the MERCHANT to approve this — we can't auto-approve
+      // on their behalf. Track the pending change + surface a notice banner
+      // on the merchant's billing page with the approval link.
+      await db.billingSubscription.update({
+        where: { id: sub.id },
+        data: { pendingCapAmount: newCapCents, pendingCapUpdatedAt: new Date() },
+      });
+      await addSubscriptionNotice(sub.id, {
+        type: "CAP_PENDING_APPROVAL",
+        tone: "warning",
+        message: `Your usage cap is being updated to ${formatMoney(newCapCents, sub.currency)}/month. Please approve this change.`,
+        actionUrl: confirmationUrl,
+        actionLabel: "Approve on Shopify",
+      });
+
+      // NOTE: this app has no outbound email/Slack integration, so the admin
+      // must relay this link to the merchant manually via whatever channel
+      // they already use — the link is also shown automatically as a banner
+      // on the merchant's own billing page the next time they visit it.
+      return {
+        success: `Cap update to ${formatMoney(newCapCents, sub.currency)}/month sent to Shopify — awaiting merchant approval.`,
+        confirmationUrl,
+      };
+    } catch (err) {
+      return { error: err.message };
+    }
   }
 
   if (intent === "cancelSub") {
@@ -153,7 +209,11 @@ export async function action({ request, params }) {
     // Cancel via Shopify API if we have a shopifySubscriptionId
     if (sub.shopifySubscriptionId) {
       try {
-        const { admin } = await authenticate.admin(request);
+        // Same fix as extendTrial: this admin dashboard request isn't a
+        // Shopify-embedded request, so authenticate.admin(request) has no
+        // session for `shop`. unauthenticated.admin(shop) uses the shop's
+        // stored offline token instead.
+        const { admin } = await unauthenticated.admin(shop);
         const res = await admin.graphql(`#graphql
           mutation AppSubscriptionCancel($id: ID!, $prorate: Boolean) {
             appSubscriptionCancel(id: $id, prorate: $prorate) {
@@ -245,9 +305,9 @@ function PayloadViewer({ payload }) {
       const val = String(parsed[k] ?? "");
       const short = val.length > 30 ? val.slice(val.lastIndexOf("/") + 1) : val;
       return (
-        <span key={k} style={{ marginRight: 8 }}>
-          <span style={{ color: "var(--s-color-text-subdued, #6b7280)", fontSize: 11 }}>{k}</span>
-          <span style={{ marginLeft: 3, fontWeight: 500, fontSize: 12 }}>{short}</span>
+        <span key={k} style={{ marginRight: 10 }}>
+          <span style={{ color: "var(--s-color-text-subdued, #6b7280)", fontSize: 13 }}>{k}</span>
+          <span style={{ marginLeft: 4, fontWeight: 500, fontSize: 13 }}>{short}</span>
         </span>
       );
     });
@@ -255,13 +315,13 @@ function PayloadViewer({ payload }) {
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, color: "var(--s-color-text, #111)" }}>{summary}</span>
+        <span style={{ fontSize: 13, color: "var(--s-color-text, #111)" }}>{summary}</span>
         {keys.length > 0 && (
           <button
             onClick={() => setOpen((o) => !o)}
             style={{
-              fontSize: 11,
-              padding: "2px 8px",
+              fontSize: 12,
+              padding: "3px 10px",
               borderRadius: 4,
               border: "1px solid var(--s-color-border, #ddd)",
               background: "transparent",
@@ -277,11 +337,11 @@ function PayloadViewer({ payload }) {
       {open && (
         <pre style={{
           marginTop: 8,
-          padding: "10px 12px",
+          padding: "12px 14px",
           background: "var(--s-color-bg-surface-secondary, #f6f6f7)",
           borderRadius: 6,
-          fontSize: 11,
-          lineHeight: 1.6,
+          fontSize: 13,
+          lineHeight: 1.7,
           whiteSpace: "pre-wrap",
           wordBreak: "break-all",
           color: "var(--s-color-text, #111)",
@@ -307,9 +367,15 @@ export default function AdminShopDetail() {
   const graceFetcher = useFetcher();
   const capFetcher = useFetcher();
   const cancelFetcher = useFetcher();
+  const trialFetcher = useFetcher();
 
   const [graceDays, setGraceDays] = useState("3");
   const [newCap, setNewCap] = useState("");
+
+  useEffect(() => {
+    if (capFetcher.data?.success) setNewCap("");
+  }, [capFetcher.data]);
+  const [trialDays, setTrialDays] = useState("7");
   const [cancelProrate, setCancelProrate] = useState(true); // true=now+refund, false=period_end
   const cancelModalRef = useRef(null);
 
@@ -325,6 +391,7 @@ export default function AdminShopDetail() {
     Object.entries(extra).forEach(([k, v]) => fd.append(k, v));
     if (intent === "extendGrace") graceFetcher.submit(fd, { method: "POST" });
     else if (intent === "updateCap") capFetcher.submit(fd, { method: "POST" });
+    else if (intent === "extendTrial") trialFetcher.submit(fd, { method: "POST" });
     else if (intent === "cancelSub") {
       fd.append("prorate", cancelProrate ? "true" : "false");
       cancelFetcher.submit(fd, { method: "POST" });
@@ -446,10 +513,10 @@ export default function AdminShopDetail() {
                   ) : (
                     <s-table>
                       <s-table-header-row>
-                        <s-table-header-cell>Name</s-table-header-cell>
-                        <s-table-header-cell>Price</s-table-header-cell>
-                        <s-table-header-cell>Status</s-table-header-cell>
-                        <s-table-header-cell>Date</s-table-header-cell>
+                        <s-table-header>Name</s-table-header>
+                        <s-table-header>Price</s-table-header>
+                        <s-table-header>Status</s-table-header>
+                        <s-table-header>Date</s-table-header>
                       </s-table-header-row>
                       <s-table-body>
                         {oneTimeCharges.map((c) => (
@@ -476,10 +543,10 @@ export default function AdminShopDetail() {
                     <s-text variant="headingSm">Coupon Redemptions</s-text>
                     <s-table>
                       <s-table-header-row>
-                        <s-table-header-cell>Code</s-table-header-cell>
-                        <s-table-header-cell>Discount</s-table-header-cell>
-                        <s-table-header-cell>Subscription</s-table-header-cell>
-                        <s-table-header-cell>Redeemed</s-table-header-cell>
+                        <s-table-header>Code</s-table-header>
+                        <s-table-header>Discount</s-table-header>
+                        <s-table-header>Subscription</s-table-header>
+                        <s-table-header>Redeemed</s-table-header>
                       </s-table-header-row>
                       <s-table-body>
                         {couponRedemptions.map((r) => (
@@ -550,9 +617,9 @@ export default function AdminShopDetail() {
                   ) : (
                     <s-table>
                       <s-table-header-row>
-                        <s-table-header-cell>Description</s-table-header-cell>
-                        <s-table-header-cell>Amount</s-table-header-cell>
-                        <s-table-header-cell>Date</s-table-header-cell>
+                        <s-table-header>Description</s-table-header>
+                        <s-table-header>Amount</s-table-header>
+                        <s-table-header>Date</s-table-header>
                       </s-table-header-row>
                       <s-table-body>
                         {usageRecords.map((r) => (
@@ -576,7 +643,7 @@ export default function AdminShopDetail() {
 
       {/* ── Actions ──────────────────────────────────────────────────────── */}
       <s-section heading="Actions">
-        <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="base">
+        <s-grid gridTemplateColumns="1fr 1fr 1fr 1fr" gap="base">
 
           {/* Extend grace */}
           <s-grid-item>
@@ -610,6 +677,39 @@ export default function AdminShopDetail() {
             </s-box>
           </s-grid-item>
 
+          {/* Extend trial */}
+          <s-grid-item>
+            <s-box border="base" borderRadius="large" padding="base">
+              <s-stack gap="small">
+                <s-text variant="headingSm">Extend Trial</s-text>
+                <s-text tone="subdued" variant="bodySm">
+                  Gives the merchant extra free days before paid billing starts (1–1000 days).
+                </s-text>
+                {trialFetcher.data?.success && (
+                  <s-banner tone="success">{trialFetcher.data.success}</s-banner>
+                )}
+                {trialFetcher.data?.error && (
+                  <s-banner tone="critical">{trialFetcher.data.error}</s-banner>
+                )}
+                <s-text-field
+                  type="number"
+                  label="Days"
+                  min="1"
+                  max="1000"
+                  value={trialDays}
+                  onInput={(e) => setTrialDays(e.target.value)}
+                />
+                <s-button
+                  loading={trialFetcher.state === "submitting"}
+                  disabled={!sub || sub.status === "CANCELLED"}
+                  onClick={() => submitAction("extendTrial", { days: trialDays })}
+                >
+                  Extend trial
+                </s-button>
+              </s-stack>
+            </s-box>
+          </s-grid-item>
+
           {/* Update cap */}
           {isUsage ? (
             <s-grid-item>
@@ -623,6 +723,13 @@ export default function AdminShopDetail() {
                   </s-text>
                   {capFetcher.data?.success && (
                     <s-banner tone="success">{capFetcher.data.success}</s-banner>
+                  )}
+                  {capFetcher.data?.confirmationUrl && (
+                    <s-text-field
+                      label="Approval link — send this to the merchant"
+                      value={capFetcher.data.confirmationUrl}
+                      readOnly
+                    />
                   )}
                   {capFetcher.data?.error && (
                     <s-banner tone="critical">{capFetcher.data.error}</s-banner>
@@ -695,10 +802,10 @@ export default function AdminShopDetail() {
         ) : (
           <s-table>
             <s-table-header-row>
-              <s-table-header-cell>Event</s-table-header-cell>
-              <s-table-header-cell>Source</s-table-header-cell>
-              <s-table-header-cell>Date</s-table-header-cell>
-              <s-table-header-cell>Details</s-table-header-cell>
+              <s-table-header>Event</s-table-header>
+              <s-table-header>Source</s-table-header>
+              <s-table-header>Date</s-table-header>
+              <s-table-header>Details</s-table-header>
             </s-table-header-row>
             <s-table-body>
               {auditLogs.map((log) => (

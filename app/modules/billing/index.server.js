@@ -52,6 +52,13 @@ export {
   cancelShopSubscriptions,
   /** Usage line item সহ subscription return করে — appUsageRecordCreate এর জন্য দরকার */
   getSubscriptionWithUsageLineItem,
+  /**
+   * Subscription-এ একটা dismissible notice (banner) যোগ করে — metadata.notices তে stored।
+   * Generic: cap-update-pending, trial-extended, যেকোনো future notification-এর জন্য reusable।
+   */
+  addSubscriptionNotice,
+  /** Notice id দিয়ে notice remove করে — merchant dismiss করলে call করো */
+  dismissSubscriptionNotice,
 } from "./models/subscription.server.js";
 
 // ─── Usage Model ──────────────────────────────────────────────────────────────
@@ -247,13 +254,23 @@ export {
   updateCappedAmount,
 } from "./services/capUpdate.server.js";
 
+// ─── Trial Extension Service ──────────────────────────────────────────────────
+export {
+  /**
+   * Existing subscription এর trial period extend করে (admin/support action)।
+   * Shopify-র appSubscriptionTrialExtend mutation ব্যবহার করে — 1 থেকে 1000 দিন।
+   * trialEndsAt Shopify-র returned trialDays/createdAt থেকে authoritative ভাবে calculate হয়।
+   */
+  extendTrial,
+} from "./services/trialExtend.server.js";
+
 // ─── Billing Guard ────────────────────────────────────────────────────────────
 // Route loader এ access control এর জন্য
 export {
   /**
    * Active subscription না থাকলে redirectTo তে redirect করে।
    * FREE plan, ONE_TIME charge, grace period সব handle করে।
-   * options.redirectTo: default "/app/billing"
+   * options.redirectTo: default BILLING_ROUTES.PRICING ("/app/plan-and-pricing")
    * options.requiredPlanId: specific plan require করতে চাইলে
    */
   requireActiveSubscription,
@@ -276,6 +293,23 @@ export {
   /** app/uninstalled webhook handle করে — installation mark + subscription cancel */
   handleAppUninstalled,
 } from "./webhooks/handlers/appUninstalled.js";
+
+export {
+  /**
+   * APP_SUBSCRIPTIONS_APPROACHING_CAPPED_AMOUNT webhook handle করে।
+   * Usage subscription-এর balance 90% capped amount cross করলে fire হয়।
+   * শুধু audit log লেখে — merchant notification (email/Slack) নিজে hook করতে হবে।
+   */
+  handleUsageApproachingCap,
+} from "./webhooks/handlers/usageApproachingCap.js";
+
+export {
+  /**
+   * APP_PURCHASES_ONE_TIME_UPDATE webhook handle করে।
+   * One-time charge status sync-এর safety net — return URL polling miss হলেও কাজ করে।
+   */
+  handleOneTimePurchaseUpdate,
+} from "./webhooks/handlers/oneTimePurchaseUpdate.js";
 
 export {
   /** GDPR: customers/data_request webhook handle করে */

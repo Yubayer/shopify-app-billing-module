@@ -61,10 +61,15 @@ export async function reportUsage({
   if (!subscription) throw new UsageNotSupportedError(shop);
 
   // 2. Check remaining cap
-  if (subscription.plan.usageCap !== null) {
+  // Use the per-subscription snapshot, NOT plan.usageCap directly — that field
+  // is shared across every merchant on the plan, so it can drift from what
+  // Shopify actually enforces for THIS subscription (see effectiveUsageCap
+  // doc comment in prisma/schema/billing.prisma).
+  const effectiveCap = subscription.effectiveUsageCap ?? subscription.plan.usageCap;
+  if (effectiveCap !== null) {
     const periodStart = subscription.currentPeriodStart ?? subscription.createdAt;
     const used = await getUsageTotal(subscription.id, periodStart);
-    if (used + priceCents > subscription.plan.usageCap) {
+    if (used + priceCents > effectiveCap) {
       throw new UsageCapExceededError();
     }
   }

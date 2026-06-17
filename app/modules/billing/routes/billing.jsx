@@ -1,10 +1,11 @@
-import { useLoaderData, useNavigate } from "react-router";
+import { useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server.js";
 import { getLatestCouponRedemption } from "../models/coupon.server.js";
 import { getActivePlans } from "../models/plan.server.js";
 import { getActiveSubscriptionWithDetails } from "../models/subscription.server.js";
-import { formatMoney } from "../index.js";
+import { formatMoney, formatMoneyNoDecimals, rewritePlanCapMentions } from "../index.js";
 import { PLANS, PLAN_TYPE } from "../config/billing.config.js";
+import { BILLING_ROUTES, getPlanDetailPath } from "../config/routes.config.js";
 
 export async function loader({ request }) {
     const { session } = await authenticate.admin(request);
@@ -22,8 +23,30 @@ export async function loader({ request }) {
         const discountedPrice = activeDiscount
             ? Math.round(basePrice * (1 - activeDiscount.percentage / 100))
             : null;
+        // For the merchant's OWN current plan, show their actual effective
+        // cap (already correctly resolved by getActiveSubscriptionWithDetails)
+        // instead of the plan's shared default — an admin cap override only
+        // applies to this one merchant, not the plan template everyone sees.
+        const isThisCurrentPlan = currentSubscription?.plan?.id === dbPlan.id;
+        const effectiveCapCents = isThisCurrentPlan ? currentSubscription?.usage?.cap : null;
+        const capFormatted = isThisCurrentPlan
+            ? currentSubscription.plan.capFormatted
+            : (dbPlan.usageCap ? formatMoney(dbPlan.usageCap, dbPlan.currency) : null);
+        // The plan's marketing copy (description/billingNote/usageTerms/
+        // features) is static prose written once in seed data — it can't
+        // auto-update when one merchant gets a cap override. Rewrite every
+        // literal mention of the plan's default cap to this merchant's
+        // actual cap so the card shows one consistent number, not two.
+        const hasCustomCap = isThisCurrentPlan
+            && dbPlan.usageCap != null
+            && effectiveCapCents != null
+            && effectiveCapCents !== dbPlan.usageCap;
+        const planDefaultCapText = formatMoneyNoDecimals(dbPlan.usageCap ?? 0, dbPlan.currency);
+        const effectiveCapText = hasCustomCap
+            ? formatMoneyNoDecimals(effectiveCapCents, dbPlan.currency)
+            : planDefaultCapText;
 
-        return {
+        const rawPlan = {
             ...dbPlan,
             discounts: undefined,
             ...(configMap[dbPlan.id] ?? {}),
@@ -35,7 +58,11 @@ export async function loader({ request }) {
             recommended: configMap[dbPlan.id]?.recommended ?? false,
             isFree: dbPlan.price === 0 && !dbPlan.usageCapped,
             priceFormatted: formatMoney(dbPlan.price, dbPlan.currency),
-            capFormatted: dbPlan.usageCap ? formatMoney(dbPlan.usageCap, dbPlan.currency) : null,
+        };
+
+        return {
+            ...(hasCustomCap ? rewritePlanCapMentions(rawPlan, planDefaultCapText, effectiveCapText) : rawPlan),
+            capFormatted,
             activeDiscount: activeDiscount ? {
                 percentage: activeDiscount.percentage,
                 type: activeDiscount.type,
@@ -70,20 +97,8 @@ export async function loader({ request }) {
     };
 }
 
-function getDetailPath(plan) {
-    switch (plan.type) {
-        case PLAN_TYPE.FREE: return null;
-        case PLAN_TYPE.RECURRING: return `/app/plan-and-pricing/recurring/${plan.id}`;
-        case PLAN_TYPE.ONE_TIME: return `/app/plan-and-pricing/one-time/${plan.id}`;
-        case PLAN_TYPE.USAGE: return `/app/plan-and-pricing/usage/${plan.id}`;
-        case PLAN_TYPE.HYBRID: return `/app/plan-and-pricing/hybrid/${plan.id}`;
-        default: return `/app/plan-and-pricing/recurring/${plan.id}`;
-    }
-}
-
 function PlanCard({ plan, isCurrent, currentPrice, currentSubscription }) {
-    const navigate = useNavigate();
-    const detailPath = getDetailPath(plan);
+    const detailPath = getPlanDetailPath(plan.type, plan.id);
 
     const isDowngrade = currentPrice > 0 && plan.price > 0 && plan.price < currentPrice;
     const isUpgrade = currentPrice > 0 && plan.price > currentPrice;
@@ -236,7 +251,7 @@ function PlanCard({ plan, isCurrent, currentPrice, currentSubscription }) {
                                 <s-button
                                     variant="secondary"
                                     tone="critical"
-                                    onClick={() => navigate("/app/plan-and-pricing/cancel")}
+                                    href={BILLING_ROUTES.CANCEL}
                                 >
                                     Cancel subscription
                                 </s-button>
@@ -248,7 +263,7 @@ function PlanCard({ plan, isCurrent, currentPrice, currentSubscription }) {
                         <s-button
                             variant={plan.recommended ? "primary" : "secondary"}
                             tone={isDowngrade ? "critical" : undefined}
-                            onClick={() => navigate(detailPath)}
+                            href={detailPath}
                         >
                             {ctaLabel}
                         </s-button>

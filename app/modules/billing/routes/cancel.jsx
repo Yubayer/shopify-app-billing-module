@@ -1,15 +1,16 @@
-import { redirect, useLoaderData, useNavigate, useSubmit } from "react-router";
+import { redirect, useLoaderData, useSubmit } from "react-router";
 import { useState } from "react";
 import { authenticate } from "../shopify.server.js";
 import { getActiveSubscriptionWithDetails } from "../models/subscription.server.js";
 import { cancelSubscription } from "../services/cancel.server.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
 
 export async function loader({ request }) {
   const { session } = await authenticate.admin(request);
   const subscription = await getActiveSubscriptionWithDetails(session.shop);
 
   if (!subscription) {
-    return redirect("/app/plan-and-pricing");
+    return redirect(BILLING_ROUTES.PRICING);
   }
 
   return { subscription };
@@ -27,7 +28,6 @@ export async function action({ request }) {
 
 export default function CancelPage() {
   const { subscription } = useLoaderData();
-  const navigate = useNavigate();
   const submit = useSubmit();
   const [selected, setSelected] = useState(null); // "now" | "period_end"
 
@@ -155,7 +155,7 @@ export default function CancelPage() {
               >
                 Confirm cancellation
               </s-button>
-              <s-button variant="secondary" onClick={() => navigate("/app/plan-and-pricing")}>
+              <s-button variant="secondary" href={BILLING_ROUTES.PRICING}>
                 Keep my subscription
               </s-button>
             </s-stack>

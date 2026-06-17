@@ -4,10 +4,12 @@ import { authenticate } from "../shopify.server.js";
 import { validateCoupon } from "../models/coupon.server.js";
 import { getActiveDiscount } from "../models/discount.server.js";
 import { getActivePlans } from "../models/plan.server.js";
-import { getActiveSubscription } from "../models/subscription.server.js";
+import { getActiveSubscription, dismissSubscriptionNotice } from "../models/subscription.server.js";
 import { subscribeToPlan } from "../services/subscribe.server.js";
 import { formatMoney } from "../index.js";
 import { PLANS, getPlanConfig } from "../config/billing.config.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
+import { BillingNotices } from "../components/BillingNotices.jsx";
 
 export async function loader({ request, params }) {
   const { session } = await authenticate.admin(request);
@@ -52,6 +54,7 @@ export async function loader({ request, params }) {
     currentPlanId: currentSub?.planId ?? null,
     currentSubscriptionStatus: currentSub?.status ?? null,
     currentPeriodEnd: currentSub?.currentPeriodEnd?.toISOString() ?? null,
+    notices: currentSub?.planId === planId ? (currentSub?.metadata?.notices ?? []) : [],
   };
 }
 
@@ -59,6 +62,13 @@ export async function action({ request }) {
   const { admin, session } = await authenticate.admin(request);
   const formData = await request.formData();
   const intent = formData.get("intent");
+
+  if (intent === "dismissNotice") {
+    const currentSub = await getActiveSubscription(session.shop);
+    if (!currentSub) return { error: "No subscription found." };
+    await dismissSubscriptionNotice(currentSub.id, formData.get("noticeId"));
+    return { success: true };
+  }
 
   if (intent === "validateCoupon") {
     try {
@@ -86,7 +96,7 @@ export async function action({ request }) {
 }
 
 export default function RecurringPlanPage() {
-  const { plan, isCurrent, currentPlanId, currentSubscriptionStatus, currentPeriodEnd } = useLoaderData();
+  const { plan, isCurrent, currentPlanId, currentSubscriptionStatus, currentPeriodEnd, notices } = useLoaderData();
   const navigate = useNavigate();
   const fetcher = useFetcher();
   const couponFetcher = useFetcher();
@@ -149,8 +159,14 @@ export default function RecurringPlanPage() {
     : plan.isAnnual ? "Subscribe annually" : "Subscribe monthly";
 
   return (
-    <s-page heading={plan.name} back-action='{"url":"/app/billing","label":"All plans"}'>
+    <s-page heading={plan.name} back-action={JSON.stringify({ url: BILLING_ROUTES.PRICING, label: "All plans" })}>
       {fetcher.data?.error && <s-banner tone="critical">{fetcher.data.error}</s-banner>}
+
+      {notices?.length > 0 && (
+        <s-box padding="none none base none">
+          <BillingNotices notices={notices} />
+        </s-box>
+      )}
 
       <s-section>
         <s-grid gridTemplateColumns="1fr 1fr" gap="large">
@@ -288,7 +304,7 @@ export default function RecurringPlanPage() {
                       <s-button
                         variant="secondary"
                         tone="critical"
-                        onClick={() => navigate("/app/billing/cancel")}
+                        href={BILLING_ROUTES.CANCEL}
                       >
                         Cancel subscription
                       </s-button>

@@ -92,6 +92,18 @@ export class InvalidSubscriptionStatusError extends BillingError {
   }
 }
 
+/** Trial extension days outside Shopify's allowed 1–1000 range */
+export class InvalidTrialExtensionError extends BillingError {
+  /** @param {number} days */
+  constructor(days) {
+    super(
+      `Trial extension days must be an integer between 1 and 1000, got: ${days}`,
+      { code: "INVALID_TRIAL_EXTENSION", context: { days } }
+    );
+    this.name = "InvalidTrialExtensionError";
+  }
+}
+
 // ─── Coupon Errors ────────────────────────────────────────────────────────────
 
 export class CouponNotFoundError extends BillingError {

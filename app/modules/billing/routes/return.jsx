@@ -10,6 +10,7 @@ import {
   updateSubscription,
 } from "../models/subscription.server.js";
 import { SUBSCRIPTION_STATUS, ONE_TIME_CHARGE_STATUS } from "../index.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
 
 // ─── GraphQL: fetch AppSubscription status ────────────────────────────────────
 const GET_SUBSCRIPTION_STATUS = `#graphql
@@ -47,7 +48,7 @@ export async function loader({ request }) {
   const type = url.searchParams.get("type"); // "one_time" for AppPurchaseOneTime
 
   if (!chargeId) {
-    return { status: "missing", planName: null, redirectTo: "/app/billing" };
+    return { status: "missing", planName: null, redirectTo: BILLING_ROUTES.PRICING };
   }
 
   // ── One-time purchase (lifetime plan) ─────────────────────────────────────
@@ -74,7 +75,7 @@ export async function loader({ request }) {
           status: status.toLowerCase(),
           planName: node.name ?? null,
           redirectTo:
-            status === ONE_TIME_CHARGE_STATUS.ACCEPTED ? "/app" : "/app/billing",
+            status === ONE_TIME_CHARGE_STATUS.ACCEPTED ? "/app" : BILLING_ROUTES.PRICING,
         };
       }
     } catch (err) {
@@ -90,11 +91,11 @@ export async function loader({ request }) {
       return {
         status,
         planName: dbCharge.name ?? null,
-        redirectTo: status === "accepted" ? "/app" : "/app/billing",
+        redirectTo: status === "accepted" ? "/app" : BILLING_ROUTES.PRICING,
       };
     }
 
-    return { status: "pending", planName: null, redirectTo: "/app/billing" };
+    return { status: "pending", planName: null, redirectTo: BILLING_ROUTES.PRICING };
   }
 
   // ── Recurring / Usage / Hybrid subscription ────────────────────────────────
@@ -120,7 +121,7 @@ export async function loader({ request }) {
         status,
         planName: node.name ?? null,
         redirectTo:
-          status === "active" || status === "trial" ? "/app" : "/app/billing",
+          status === "active" || status === "trial" ? "/app" : BILLING_ROUTES.PRICING,
       };
     }
   } catch (err) {
@@ -135,11 +136,11 @@ export async function loader({ request }) {
       status,
       planName: dbSub.plan?.name ?? null,
       redirectTo:
-        status === "active" || status === "trial" ? "/app" : "/app/billing",
+        status === "active" || status === "trial" ? "/app" : BILLING_ROUTES.PRICING,
     };
   }
 
-  return { status: "pending", planName: null, redirectTo: "/app/billing" };
+  return { status: "pending", planName: null, redirectTo: BILLING_ROUTES.PRICING };
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────

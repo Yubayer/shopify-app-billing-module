@@ -8,6 +8,7 @@ import {
   SUBSCRIPTION_STATUS,
 } from "../constants/billing.constants.js";
 import { BILLING_CONFIG, PLAN_FEATURES } from "../config/billing.config.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
 
 /**
  * ─── Billing Guard ────────────────────────────────────────────────────────────
@@ -23,7 +24,7 @@ import { BILLING_CONFIG, PLAN_FEATURES } from "../config/billing.config.js";
  * @throws {Response} 302 redirect if no access
  */
 export async function requireActiveSubscription(session, options = {}) {
-  const { redirectTo = "/app/billing", requiredPlanId } = options;
+  const { redirectTo = BILLING_ROUTES.PRICING, requiredPlanId } = options;
   const shop = session.shop;
 
   const subscription = await getActiveSubscription(shop);

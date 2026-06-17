@@ -1,38 +1,19 @@
-generator client {
-  provider = "prisma-client-js"
-}
-
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-}
-
-// ─── Session (Shopify default — DO NOT MODIFY) ────────────────────────────────
-// Auto-managed by @shopify/shopify-app-remix. Never edit this model.
-
-model Session {
-  id                  String    @id
-  shop                String
-  state               String
-  isOnline            Boolean   @default(false)
-  scope               String?
-  expires             DateTime?
-  accessToken         String
-  userId              BigInt?
-  firstName           String?
-  lastName            String?
-  email               String?
-  accountOwner        Boolean   @default(false)
-  locale              String?
-  collaborator        Boolean?  @default(false)
-  emailVerified       Boolean?  @default(false)
-  refreshToken        String?
-  refreshTokenExpires DateTime?
-
-  subscriptions  BillingSubscription[]
-  oneTimeCharges BillingOneTimeCharge[]
-  auditLogs      BillingAuditLog[]
-}
+// ─── Billing Module — Prisma Schema ───────────────────────────────────────────
+// This file belongs to app/modules/billing — it's a self-contained drop-in.
+//
+// TO INTEGRATE INTO A DIFFERENT SHOPIFY REACT ROUTER APP:
+//   1. Make sure your app uses multi-file Prisma schema (stable since Prisma
+//      6.7.0 — no preview flag needed): move your existing schema.prisma into
+//      a prisma/schema/ folder, and set "prisma": { "schema": "./prisma/schema" }
+//      in package.json.
+//   2. Copy this file as-is into your prisma/schema/ folder.
+//   3. Add these 3 relation fields to your app's Session model:
+//        subscriptions  BillingSubscription[]
+//        oneTimeCharges BillingOneTimeCharge[]
+//        auditLogs      BillingAuditLog[]
+//   4. Copy app/modules/billing/ into your app's app/modules/ folder.
+//   5. Run `npx prisma migrate dev --name add_billing_module`.
+//   See app/modules/billing/README.md for the full integration checklist.
 
 // ─── Installation ─────────────────────────────────────────────────────────────
 // Tracks app install/uninstall lifecycle per merchant shop.
@@ -110,6 +91,15 @@ model BillingSubscription {
 
   pendingCapAmount    Int?
   pendingCapUpdatedAt DateTime?
+
+  // Per-subscription usage cap override, in USD cents. Snapshotted from
+  // plan.usageCap at subscription creation (the exact value sent to Shopify
+  // as cappedAmount), and updated when an admin-initiated cap change is
+  // approved by the merchant (see webhooks/handlers/subscriptionUpdate.js).
+  // null = fall back to plan.usageCap (e.g. subscriptions created before
+  // this field existed). NEVER read plan.usageCap directly for enforcement —
+  // it's shared across every merchant on that plan, this field is not.
+  effectiveUsageCap Int?
 
   usageRecords BillingUsageRecord[]
   auditLogs    BillingAuditLog[]
@@ -263,14 +253,15 @@ model BillingAuditLog {
   subscriptionId String?
   subscription   BillingSubscription? @relation(fields: [subscriptionId], references: [id])
 
-  // Event types:
+  // Event types — see BILLING_EVENTS in app/modules/billing/constants/billing.constants.js
   // "SUBSCRIPTION_CREATED"      | "SUBSCRIPTION_ACTIVATED"   | "SUBSCRIPTION_CANCELLED"
   // "SUBSCRIPTION_UPDATED"      | "SUBSCRIPTION_PAUSED"      | "SUBSCRIPTION_RESUMED"
   // "SUBSCRIPTION_UPGRADED"     | "SUBSCRIPTION_DOWNGRADED"  | "TRIAL_STARTED"
-  // "TRIAL_ENDED"               | "USAGE_RECORD_CREATED"     | "ONE_TIME_CHARGE_CREATED"
-  // "ONE_TIME_CHARGE_ACCEPTED"  | "COUPON_REDEEMED"          | "WEBHOOK_RECEIVED"
-  // "DUPLICATE_BLOCKED"         | "APP_INSTALLED"            | "APP_UNINSTALLED"
-  // "GRACE_PERIOD_STARTED"      | "GRACE_PERIOD_ENDED"
+  // "TRIAL_ENDED"               | "TRIAL_EXTENDED"           | "USAGE_RECORD_CREATED"
+  // "USAGE_CAP_WARNING"         | "ONE_TIME_CHARGE_CREATED"  | "ONE_TIME_CHARGE_ACCEPTED"
+  // "ONE_TIME_CHARGE_DECLINED"  | "ONE_TIME_CHARGE_EXPIRED"  | "COUPON_REDEEMED"
+  // "WEBHOOK_RECEIVED"          | "DUPLICATE_BLOCKED"        | "APP_INSTALLED"
+  // "APP_UNINSTALLED"           | "GRACE_PERIOD_STARTED"     | "GRACE_PERIOD_ENDED"
   event     String
   payload   Json
   source    String   @default("app") // "app" | "webhook"

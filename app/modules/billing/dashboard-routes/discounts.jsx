@@ -43,6 +43,15 @@ export async function action({ request }) {
     if (!planId) return { error: "Plan is required." };
     if (!percentage || percentage <= 0 || percentage > 100) return { error: "Percentage must be between 1 and 100." };
 
+    // A plan should only have ONE active discount at a time — getActiveDiscount()
+    // only ever reads the most-recently-created active one, so leaving older
+    // discounts marked Active is misleading (the dashboard would show several
+    // "Active" rows for one plan even though only the newest actually applies).
+    await db.billingDiscount.updateMany({
+      where: { planId, isActive: true },
+      data: { isActive: false },
+    });
+
     await db.billingDiscount.create({
       data: {
         planId,
@@ -66,10 +75,16 @@ export async function action({ request }) {
   }
 
   if (intent === "activate") {
-    await db.billingDiscount.update({
-      where: { id: formData.get("id")?.toString() },
-      data: { isActive: true },
+    const id = formData.get("id")?.toString();
+    const target = await db.billingDiscount.findUnique({ where: { id } });
+    if (!target) return { error: "Discount not found." };
+
+    // Same single-active-discount-per-plan invariant as "create" above.
+    await db.billingDiscount.updateMany({
+      where: { planId: target.planId, isActive: true, id: { not: id } },
+      data: { isActive: false },
     });
+    await db.billingDiscount.update({ where: { id }, data: { isActive: true } });
     return { success: "Discount activated." };
   }
 
@@ -195,14 +210,14 @@ export default function AdminDiscounts() {
       <s-section heading="All Discounts">
         <s-table>
           <s-table-header-row>
-            <s-table-header-cell>Plan</s-table-header-cell>
-            <s-table-header-cell>%</s-table-header-cell>
-            <s-table-header-cell>Type</s-table-header-cell>
-            <s-table-header-cell>Cycles</s-table-header-cell>
-            <s-table-header-cell>Starts</s-table-header-cell>
-            <s-table-header-cell>Expires</s-table-header-cell>
-            <s-table-header-cell>Status</s-table-header-cell>
-            <s-table-header-cell></s-table-header-cell>
+            <s-table-header>Plan</s-table-header>
+            <s-table-header>%</s-table-header>
+            <s-table-header>Type</s-table-header>
+            <s-table-header>Cycles</s-table-header>
+            <s-table-header>Starts</s-table-header>
+            <s-table-header>Expires</s-table-header>
+            <s-table-header>Status</s-table-header>
+            <s-table-header></s-table-header>
           </s-table-header-row>
           <s-table-body>
             {discounts.length === 0 && (

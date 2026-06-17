@@ -17,12 +17,13 @@
  *   node prisma/seeds/seed.usage.js
  *   node prisma/seeds/seed.hybrid.js
  *
- * prisma/schema.prisma should have:
- *   [generator client]
- *   ...
+ * Schema lives in prisma/schema/ (multi-file): schema.prisma (core +
+ * Session), billing.prisma (all Billing* models), and migrations/
+ * (must be a sibling of schema.prisma, not at prisma/migrations/).
  *
  *   [prisma] (in package.json):
  *   "prisma": {
+ *     "schema": "./prisma/schema",
  *     "seed": "node prisma/seeds/seed.js"
  *   }
  */

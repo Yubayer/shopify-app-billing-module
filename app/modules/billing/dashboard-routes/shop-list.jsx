@@ -111,14 +111,14 @@ export default function AdminShopsList() {
           </s-stack>
 
           <s-table-header-row>
-            <s-table-header-cell>Shop</s-table-header-cell>
-            <s-table-header-cell>Plan</s-table-header-cell>
-            <s-table-header-cell>Status</s-table-header-cell>
-            <s-table-header-cell>Price</s-table-header-cell>
-            <s-table-header-cell>Trial ends</s-table-header-cell>
-            <s-table-header-cell>Period end</s-table-header-cell>
-            <s-table-header-cell>Updated</s-table-header-cell>
-            <s-table-header-cell></s-table-header-cell>
+            <s-table-header>Shop</s-table-header>
+            <s-table-header>Plan</s-table-header>
+            <s-table-header>Status</s-table-header>
+            <s-table-header>Price</s-table-header>
+            <s-table-header>Trial ends</s-table-header>
+            <s-table-header>Period end</s-table-header>
+            <s-table-header>Updated</s-table-header>
+            <s-table-header></s-table-header>
           </s-table-header-row>
 
           <s-table-body>

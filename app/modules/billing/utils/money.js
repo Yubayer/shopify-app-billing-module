@@ -43,6 +43,27 @@ export function formatMoney(cents, currencyCode = "USD", locale = "en-US") {
 }
 
 /**
+ * Format cents as a display string, dropping decimals when they're .00.
+ * Matches the prose style used in plan marketing copy ("$500" not "$500.00").
+ * formatMoneyNoDecimals(50000, "USD")  → "$500"
+ * formatMoneyNoDecimals(50050, "USD")  → "$500.50"
+ * @param {number} cents
+ * @param {string} [currencyCode]
+ * @param {string} [locale]
+ * @returns {string}
+ */
+export function formatMoneyNoDecimals(cents, currencyCode = "USD", locale = "en-US") {
+  if (cents === 0) return "Free";
+  const hasFraction = cents % 100 !== 0;
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: currencyCode,
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  }).format(toDollars(cents));
+}
+
+/**
  * Convert cents to the MoneyInput shape expected by Shopify GraphQL mutations.
  * @param {number} cents
  * @param {string} [currencyCode]

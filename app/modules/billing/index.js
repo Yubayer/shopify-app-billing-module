@@ -54,7 +54,8 @@ export {
 } from "./errors/billing.errors.js";
 
 // ─── Money utils (pure JS, no Node deps) ─────────────────────────────────────
-export { toCents, toDollars, formatMoney, toShopifyMoney } from "./utils/money.js";
+export { toCents, toDollars, formatMoney, formatMoneyNoDecimals, toShopifyMoney } from "./utils/money.js";
+export { rewriteCapText, rewritePlanCapMentions } from "./utils/planText.js";
 
 // ─── Idempotency utils ────────────────────────────────────────────────────────
 // Node.js crypto module use করে — client bundle এ যাওয়া উচিত না
@@ -65,3 +66,7 @@ export { PLAN_TYPE, isOneTimePlan } from "./config/billing.config.js";
 
 // ─── Feature flags ────────────────────────────────────────────────────────────
 export { FEATURES, PLAN_FEATURES } from "./config/billing.config.js";
+
+// ─── Route paths ──────────────────────────────────────────────────────────────
+// Single source of truth — never hardcode these paths elsewhere.
+export { BILLING_ROUTES, DASHBOARD_ROUTES, getPlanDetailPath } from "./config/routes.config.js";

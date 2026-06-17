@@ -9,7 +9,8 @@ import { toShopifyMoney } from "../utils/money.js";
 import { generateIdempotencyKey } from "../utils/idempotency.js";
 import { ShopifyUserError, ShopifyApiError } from "../errors/billing.errors.js";
 import { BILLING_EVENTS } from "../constants/billing.constants.js";
-import { BILLING_CONFIG } from "../config/billing.config.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
+import { buildReturnUrl } from "../utils/returnUrl.server.js";
 
 const APP_PURCHASE_ONE_TIME_CREATE = `#graphql
   mutation AppPurchaseOneTimeCreate(
@@ -57,7 +58,7 @@ export async function createCharge({
 }) {
   const shop = session.shop;
   const idempotencyKey = generateIdempotencyKey("one-time", shop);
-  const effectiveReturnUrl = returnUrl ?? BILLING_CONFIG.returnUrl;
+  const effectiveReturnUrl = returnUrl ?? (await buildReturnUrl(admin, shop, BILLING_ROUTES.RETURN));
 
   const result = await withRetry(async () => {
     const res = await admin.graphql(APP_PURCHASE_ONE_TIME_CREATE, {

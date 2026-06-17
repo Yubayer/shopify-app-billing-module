@@ -176,14 +176,14 @@ export default function AdminCoupons() {
       <s-section heading="All Coupons">
         <s-table>
           <s-table-header-row>
-            <s-table-header-cell>Code</s-table-header-cell>
-            <s-table-header-cell>%</s-table-header-cell>
-            <s-table-header-cell>Used / Max</s-table-header-cell>
-            <s-table-header-cell>Cycles</s-table-header-cell>
-            <s-table-header-cell>Starts</s-table-header-cell>
-            <s-table-header-cell>Expires</s-table-header-cell>
-            <s-table-header-cell>Status</s-table-header-cell>
-            <s-table-header-cell></s-table-header-cell>
+            <s-table-header>Code</s-table-header>
+            <s-table-header>%</s-table-header>
+            <s-table-header>Used / Max</s-table-header>
+            <s-table-header>Cycles</s-table-header>
+            <s-table-header>Starts</s-table-header>
+            <s-table-header>Expires</s-table-header>
+            <s-table-header>Status</s-table-header>
+            <s-table-header></s-table-header>
           </s-table-header-row>
           <s-table-body>
             {coupons.length === 0 && (

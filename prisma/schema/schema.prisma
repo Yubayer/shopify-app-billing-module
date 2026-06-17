@@ -1,0 +1,41 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Session (Shopify default — DO NOT MODIFY) ────────────────────────────────
+// Auto-managed by @shopify/shopify-app-remix. Never edit this model.
+//
+// The 3 relation fields below (subscriptions, oneTimeCharges, auditLogs) are
+// required by the billing module — see billing.prisma in this same folder.
+// If you're integrating the billing module into a different app that already
+// has its own Session model, add these 3 fields to your existing model.
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+
+  // ── Required by the billing module (app/modules/billing) ───────────────────
+  subscriptions  BillingSubscription[]
+  oneTimeCharges BillingOneTimeCharge[]
+  auditLogs      BillingAuditLog[]
+}

@@ -51,6 +51,9 @@ CREATE TABLE "BillingSubscription" (
     "metadata" JSONB,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
+    "pendingCapAmount" INTEGER,
+    "pendingCapUpdatedAt" TIMESTAMP(3),
+    "effectiveUsageCap" INTEGER,
 
     CONSTRAINT "BillingSubscription_pkey" PRIMARY KEY ("id")
 );
@@ -170,6 +173,54 @@ CREATE TABLE "BillingGdprRequest" (
     CONSTRAINT "BillingGdprRequest_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "BillingAdminUser" (
+    "id" TEXT NOT NULL,
+    "shopDomain" TEXT NOT NULL DEFAULT 'admin.myshopify.com',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "isDefault" BOOLEAN NOT NULL DEFAULT false,
+    "lastLoginAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "BillingAdminUser_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "BillingConfig" (
+    "id" TEXT NOT NULL,
+    "key" TEXT NOT NULL,
+    "value" JSONB NOT NULL,
+    "shop" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "BillingConfig_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "Session" (
+    "id" TEXT NOT NULL,
+    "shop" TEXT NOT NULL,
+    "state" TEXT NOT NULL,
+    "isOnline" BOOLEAN NOT NULL DEFAULT false,
+    "scope" TEXT,
+    "expires" TIMESTAMP(3),
+    "accessToken" TEXT NOT NULL,
+    "userId" BIGINT,
+    "firstName" TEXT,
+    "lastName" TEXT,
+    "email" TEXT,
+    "accountOwner" BOOLEAN NOT NULL DEFAULT false,
+    "locale" TEXT,
+    "collaborator" BOOLEAN DEFAULT false,
+    "emailVerified" BOOLEAN DEFAULT false,
+    "refreshToken" TEXT,
+    "refreshTokenExpires" TIMESTAMP(3),
+
+    CONSTRAINT "Session_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "BillingInstallation_shop_key" ON "BillingInstallation"("shop");
 
@@ -283,6 +334,24 @@ CREATE INDEX "BillingGdprRequest_type_idx" ON "BillingGdprRequest"("type");
 
 -- CreateIndex
 CREATE INDEX "BillingGdprRequest_status_idx" ON "BillingGdprRequest"("status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BillingAdminUser_shopDomain_key" ON "BillingAdminUser"("shopDomain");
+
+-- CreateIndex
+CREATE INDEX "BillingAdminUser_shopDomain_idx" ON "BillingAdminUser"("shopDomain");
+
+-- CreateIndex
+CREATE INDEX "BillingAdminUser_isActive_idx" ON "BillingAdminUser"("isActive");
+
+-- CreateIndex
+CREATE INDEX "BillingConfig_shop_idx" ON "BillingConfig"("shop");
+
+-- CreateIndex
+CREATE INDEX "BillingConfig_key_idx" ON "BillingConfig"("key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BillingConfig_key_shop_key" ON "BillingConfig"("key", "shop");
 
 -- AddForeignKey
 ALTER TABLE "BillingSubscription" ADD CONSTRAINT "BillingSubscription_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "Session"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

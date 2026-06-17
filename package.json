@@ -21,7 +21,8 @@
     "seed": "npx prisma db seed"
   },
   "prisma": {
-    "seed": "node prisma/seeds/seed.admin.js"
+    "schema": "./prisma/schema",
+    "seed": "node prisma/seeds/seed.js"
   },
   "type": "module",
   "engines": {

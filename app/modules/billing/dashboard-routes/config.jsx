@@ -162,10 +162,10 @@ export default function AdminConfig() {
         </s-text>
         <s-table>
           <s-table-header-row>
-            <s-table-header-cell>Setting</s-table-header-cell>
-            <s-table-header-cell>Current</s-table-header-cell>
-            <s-table-header-cell>Default</s-table-header-cell>
-            <s-table-header-cell>Update</s-table-header-cell>
+            <s-table-header>Setting</s-table-header>
+            <s-table-header>Current</s-table-header>
+            <s-table-header>Default</s-table-header>
+            <s-table-header>Update</s-table-header>
           </s-table-header-row>
           <s-table-body>
             {GLOBAL_KEYS.map(k => (
@@ -231,10 +231,10 @@ export default function AdminConfig() {
         ) : (
           <s-table>
             <s-table-header-row>
-              <s-table-header-cell>Shop</s-table-header-cell>
-              <s-table-header-cell>Key</s-table-header-cell>
-              <s-table-header-cell>Value</s-table-header-cell>
-              <s-table-header-cell></s-table-header-cell>
+              <s-table-header>Shop</s-table-header>
+              <s-table-header>Key</s-table-header>
+              <s-table-header>Value</s-table-header>
+              <s-table-header></s-table-header>
             </s-table-header-row>
             <s-table-body>
               {perShopConfigs.map(c => (

@@ -7,6 +7,7 @@ import { getActiveSubscription } from "../models/subscription.server.js";
 import { subscribeToPlan } from "../services/subscribe.server.js";
 import { formatMoney } from "../index.js";
 import { PLANS, getPlanConfig } from "../config/billing.config.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
 
 export async function loader({ request, params }) {
   const { session } = await authenticate.admin(request);
@@ -70,7 +71,7 @@ export default function OneTimePlanPage() {
   }
 
   return (
-    <s-page heading={plan.name} back-action='{"url":"/app/billing","label":"All plans"}'>
+    <s-page heading={plan.name} back-action={JSON.stringify({ url: BILLING_ROUTES.PRICING, label: "All plans" })}>
       {fetcher.data?.error && <s-banner tone="critical">{fetcher.data.error}</s-banner>}
 
       <s-section>

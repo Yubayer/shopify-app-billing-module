@@ -29,7 +29,7 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
-/** @type {import("../../app/billing/config/billing.config.js").PlanDefinition[]} */
+/** @type {import("../../app/modules/billing/config/billing.config.js").PlanDefinition[]} */
 const HYBRID_PLANS = [
   // ── STARTER HYBRID — Low base + small usage cap ───────────────────────────
   {

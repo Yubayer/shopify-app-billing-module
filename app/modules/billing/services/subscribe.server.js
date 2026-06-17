@@ -10,6 +10,8 @@ import { withRetry } from "../utils/retry.js";
 import { ShopifyUserError, ShopifyApiError } from "../errors/billing.errors.js";
 import { BILLING_EVENTS, SUBSCRIPTION_STATUS } from "../constants/billing.constants.js";
 import { BILLING_CONFIG, PLAN_TYPE, isFreePlan, isOneTimePlan, getPlanConfig } from "../config/billing.config.js";
+import { BILLING_ROUTES } from "../config/routes.config.js";
+import { buildReturnUrl } from "../utils/returnUrl.server.js";
 
 // ─── GraphQL Mutations ────────────────────────────────────────────────────────
 
@@ -48,27 +50,8 @@ const APP_PURCHASE_ONE_TIME_CREATE = `#graphql
   }
 `;
 
-// ─── App handle cache ─────────────────────────────────────────────────────────
-
-let _cachedAppHandle = null;
-
-async function getAppHandle(admin) {
-  if (_cachedAppHandle) return _cachedAppHandle;
-  const res = await admin.graphql(`#graphql
-    query { currentAppInstallation { app { handle } } }
-  `);
-  const json = await res.json();
-  const handle = json.data?.currentAppInstallation?.app?.handle;
-  if (!handle) throw new Error("Could not fetch app handle from Shopify API");
-  _cachedAppHandle = handle;
-  return handle;
-}
-
-async function buildReturnUrl(admin, shop, path = "/app/billing/return") {
-  const handle = await getAppHandle(admin);
-  const storeName = shop.replace(".myshopify.com", "");
-  return `https://admin.shopify.com/store/${storeName}/apps/${handle}${path}`;
-}
+// app handle + return URL building now live in utils/returnUrl.server.js
+// (shared with services/oneTimeCharge.service.server.js)
 
 // ─── Build line items ─────────────────────────────────────────────────────────
 
@@ -142,7 +125,7 @@ export async function subscribeToPlan({
 
   const testMode = BILLING_CONFIG.testMode;
   const isOneTime = planType === PLAN_TYPE.ONE_TIME;
-  const returnUrl = await buildReturnUrl(admin, shop, isOneTime ? "/app/billing/return?type=one_time" : "/app/billing/return");
+  const returnUrl = await buildReturnUrl(admin, shop, isOneTime ? `${BILLING_ROUTES.RETURN}?type=one_time` : BILLING_ROUTES.RETURN);
 
   // ── ONE-TIME ──────────────────────────────────────────────────────────────
   if (planType === PLAN_TYPE.ONE_TIME) {
@@ -231,6 +214,10 @@ export async function subscribeToPlan({
     planId: plan.id, interval: plan.interval, price: plan.price,
     trialEndsAt: plan.trialDays > 0 ? new Date(Date.now() + plan.trialDays * 86_400_000) : null,
     test: testMode, idempotencyKey,
+    // Snapshot the cap actually sent to Shopify as cappedAmount — never let
+    // enforcement drift from this if plan.usageCap (shared across every
+    // merchant on the plan) changes later.
+    effectiveUsageCap: plan.usageCapped ? plan.usageCap : null,
   });
 
   const event = isChange

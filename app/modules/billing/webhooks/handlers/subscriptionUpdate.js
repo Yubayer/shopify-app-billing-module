@@ -2,9 +2,11 @@ import { deduplicateWebhook } from "../../utils/webhook.dedup.server.js";
 import {
   getSubscriptionByShopifyId,
   updateSubscription,
+  dismissSubscriptionNotice,
 } from "../../models/subscription.server.js";
 import { writeAuditLog } from "../../models/audit.server.js";
 import { startGracePeriod, endGracePeriod } from "../../services/grace.server.js";
+import { toCents } from "../../utils/money.js";
 import {
   BILLING_EVENTS,
   SUBSCRIPTION_STATUS,
@@ -173,6 +175,38 @@ export async function handleSubscriptionUpdate({ shop, payload, webhookId, admin
   }
 
   await updateSubscription(subscription.id, updateData);
+
+  // ── Cap update confirmation ────────────────────────────────────────────────
+  // If the merchant just approved a cap change we requested from the admin
+  // dashboard (services/capUpdate.server.js), this webhook's capped_amount
+  // reflects the new value — write it to this subscription's own
+  // effectiveUsageCap (per-subscription, safe — does NOT touch the shared
+  // BillingPlan.usageCap, so other merchants on the same plan are unaffected)
+  // and clear the pending state + its notice banner.
+  if (
+    sub.capped_amount != null &&
+    subscription.pendingCapAmount != null &&
+    toCents(parseFloat(sub.capped_amount)) === subscription.pendingCapAmount
+  ) {
+    await updateSubscription(subscription.id, {
+      effectiveUsageCap: subscription.pendingCapAmount,
+      pendingCapAmount: null,
+      pendingCapUpdatedAt: null,
+    });
+    const pendingNotice = (subscription.metadata?.notices ?? []).find(
+      (n) => n.type === "CAP_PENDING_APPROVAL"
+    );
+    if (pendingNotice) {
+      await dismissSubscriptionNotice(subscription.id, pendingNotice.id);
+    }
+    await writeAuditLog({
+      shop,
+      event: BILLING_EVENTS.SUBSCRIPTION_UPDATED,
+      payload: { action: "CAP_UPDATE_CONFIRMED", shopifySubscriptionId, newCappedAmount: sub.capped_amount },
+      subscriptionId: subscription.id,
+      source: "webhook",
+    });
+  }
 
   // ── Grace period side effects ─────────────────────────────────────────────
   if (

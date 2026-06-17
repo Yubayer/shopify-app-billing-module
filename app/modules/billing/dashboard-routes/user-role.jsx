@@ -166,12 +166,12 @@ export default function AdminUsers() {
       <s-section heading="All Admin Shops">
         <s-table>
           <s-table-header-row>
-            <s-table-header-cell>Shop Domain</s-table-header-cell>
-            <s-table-header-cell>Role</s-table-header-cell>
-            <s-table-header-cell>Status</s-table-header-cell>
-            <s-table-header-cell>Last Login</s-table-header-cell>
-            <s-table-header-cell>Added</s-table-header-cell>
-            <s-table-header-cell>Actions</s-table-header-cell>
+            <s-table-header>Shop Domain</s-table-header>
+            <s-table-header>Role</s-table-header>
+            <s-table-header>Status</s-table-header>
+            <s-table-header>Last Login</s-table-header>
+            <s-table-header>Added</s-table-header>
+            <s-table-header>Actions</s-table-header>
           </s-table-header-row>
           <s-table-body>
             {users.map((u) => (
