@@ -1,0 +1,37 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "e030a54dfc74a923912ef2e907ad3444"
+name = "Billing App"
+application_url = "https://example.com"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-04"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  [[webhooks.subscriptions]]
+  topics = [ "shop/update" ]
+  uri = "/webhooks/app/shop-update"
+  include_fields = ["id", "name", "currency", "timezone", "iana_timezone", "weight_unit", "plan_display_name", "plan_name", "eligible_for_payments"]
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app_subscriptions/update" ]
+  uri = "/webhooks/app/subscriptions-update"
+
+[access_scopes]
+# Billing API requires no extra scopes — it uses the app's own credentials.
+# Add your app-specific scopes below (write_products was already here).
+scopes = "write_products,read_orders"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]

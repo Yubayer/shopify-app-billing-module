@@ -1,0 +1,71 @@
+app/
+│
+├── billing/                                   ← reusable billing module
+│   │
+│   ├── config/
+│   │   └── billing.config.js
+│   │
+│   ├── constants/
+│   │   └── billing.constants.js
+│   │
+│   ├── errors/
+│   │   └── billing.errors.js
+│   │
+│   ├── models/
+│   │   ├── plan.server.js
+│   │   ├── subscription.server.js
+│   │   ├── usage.server.js
+│   │   ├── oneTimeCharge.server.js
+│   │   ├── installation.server.js
+│   │   └── audit.server.js
+│   │
+│   ├── services/
+│   │   ├── subscribe.server.js
+│   │   ├── cancel.server.js
+│   │   ├── usage.service.server.js
+│   │   ├── oneTimeCharge.service.server.js
+│   │   └── grace.server.js
+│   │
+│   ├── webhooks/
+│   │   └── handlers/
+│   │       ├── subscriptionUpdate.js
+│   │       ├── appUninstalled.js
+│   │       └── gdpr/
+│   │           ├── customerDataRequest.js
+│   │           ├── customerRedact.js
+│   │           └── shopRedact.js
+│   │
+│   ├── guards/
+│   │   └── billing.guard.server.js
+│   │
+│   ├── utils/
+│   │   ├── idempotency.js
+│   │   ├── money.js
+│   │   ├── retry.js
+│   │   └── webhook.dedup.server.js
+│   │
+│   └── index.js
+│
+├── routes/
+│   │
+│   ├── _index.jsx                             ← root redirect
+│   │
+│   ├── auth.$.jsx                             ← Shopify OAuth (default)
+│   │
+│   ├── app.jsx                                ← embedded app shell + AppBridge
+│   │
+│   ├── app._index.jsx                         ← dashboard
+│   │
+│   │── app.billing.jsx                        ← plan selection page
+│   │
+│   ├── app.billing.return.jsx                 ← merchant approve করলে redirect
+│   │
+│   ├── webhooks.app-subscriptions-update.jsx
+│   ├── webhooks.app-uninstalled.jsx
+│   ├── webhooks.gdpr.customers-data-request.jsx
+│   ├── webhooks.gdpr.customers-redact.jsx
+│   └── webhooks.gdpr.shop-redact.jsx
+│
+├── db.server.js                               ← Prisma client singleton
+│
+└── shopify.server.js                          ← Shopify app config + webhook register

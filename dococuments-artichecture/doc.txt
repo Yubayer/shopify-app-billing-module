@@ -1,0 +1,76 @@
+1. Plan Management
+billing/models/plan.server.js + billing/config/billing.config.js
+Plan মানে তোমার app-এর pricing tier। যেমন Basic, Pro, Enterprise। billing.config.js-এ একবার define করো — বাকি সব জায়গায় সেটা use হয়। Plan-এ থাকে name, interval (মাসিক বা বার্ষিক), price (USD cents-এ), trial days, এবং usage cap। plan.server.js শুধু DB read/write করে — getActivePlans, getPlanById, createPlan, deactivatePlan। Plan deactivate করলে নতুন merchant সেটা দেখবে না, কিন্তু existing subscriber-রা চলতে থাকবে।
+
+2. Subscription Management
+billing/services/subscribe.server.js + billing/models/subscription.server.js
+একজন merchant একটাই active subscription রাখতে পারবে — Shopify এটা enforce করে। Subscribe flow-এ তিনটা কাজ একসাথে হয়: Shopify-এ AppSubscriptionCreate mutation পাঠানো, DB-তে PENDING status-এ subscription তৈরি করা, আর merchant-কে Shopify-এর approval URL-এ redirect করা। Merchant approve করলে webhook আসে এবং status ACTIVE হয়। Upgrade বা downgrade-এ পুরনো subscription cancel হয় এবং নতুনটা তৈরি হয় — Shopify proration নিজেই handle করে।
+Subscription-এর possible status গুলো হলো: PENDING, ACTIVE, TRIAL, CANCELLED, PAUSED, FROZEN, EXPIRED, DECLINED।
+
+3. Trial Period
+billing/config/billing.config.js + billing/services/subscribe.server.js
+Plan-এ trialDays set করলে merchant সেই কদিন free-তে use করতে পারবে। Trial শেষ হলে Shopify automatically charge শুরু করে। Trial চলাকালীন discount apply করলে trial শেষ হওয়ার সাথে সাথে discount শুরু হয়। BillingSubscription.trialEndsAt field-এ track হয়। Audit log-এ TRIAL_STARTED এবং TRIAL_ENDED event লেখা হয়।
+
+4. Usage-Based Billing
+billing/services/usage.service.server.js + billing/models/usage.server.js
+Usage billing মানে merchant যতটুকু use করবে ততটুকু charge। যেমন প্রতি 1000 email-এ $1। BillingPlan.usageCapped = true এবং usageCap set করলে সেই billing cycle-এ maximum কতটুকু charge হবে সেটা cap হয়। Usage report করতে Shopify-এ AppUsageRecordCreate mutation পাঠাতে হয় — এটা usage.service.server.js করে। প্রতিটা usage record-এ idempotencyKey থাকে যাতে double reporting না হয়। Cap update করতে হলে merchant-কে আবার approval দিতে হয়।
+
+5. One-Time Charges
+billing/services/oneTimeCharge.service.server.js + billing/models/oneTimeCharge.server.js
+Recurring subscription-এর বাইরে single purchase-এর জন্য। যেমন একটা premium template কিনতে $49 একবারই নেওয়া। Shopify-এ AppPurchaseOneTimeCreate mutation পাঠায়, merchant approve করলে charge হয়। Status হয়: PENDING, ACCEPTED, DECLINED, EXPIRED। test: true দিলে development-এ actual charge হবে না।
+
+6. Upgrade / Downgrade
+billing/services/subscribe.server.js
+Merchant plan change করতে চাইলে subscribeToPlan() নতুন plan-এ call করো। Shopify AppSubscriptionReplacementBehavior দিয়ে decide করে কীভাবে handle হবে। Upgrade-এ (বেশি দামের plan) prorated charge হয় — বাকি দিনের হিসাবে বেশি টাকা নেয়। Downgrade-এ (কম দামের plan) prorated credit দেয়। Annual থেকে monthly-তে গেলে current cycle শেষ হওয়া পর্যন্ত deferral হয়। Audit log-এ SUBSCRIPTION_UPGRADED বা SUBSCRIPTION_DOWNGRADED লেখা হয়।
+
+7. Cancellation
+billing/services/cancel.server.js
+দুইভাবে cancel হয়। Merchant uninstall করলে Shopify automatically cancel করে — APP_UNINSTALLED webhook আসে। অথবা তুমি নিজে appSubscriptionCancel mutation দিয়ে cancel করতে পারো। Cancel হলে cancelledAt set হয়, audit log-এ SUBSCRIPTION_CANCELLED লেখা হয়, আর BillingInstallation.isActive = false হয়।
+
+8. Grace Period ও Dunning
+billing/services/grace.server.js
+Payment fail হলে সাথে সাথে access cut না করে grace period দেওয়া হয়। gracePeriodEndsAt পর্যন্ত merchant access পাবে। এই সময়ের মধ্যে payment হলে সব ঠিক হয়ে যায়। না হলে access block হয়। dunningStartedAt track করে কখন থেকে payment recovery process শুরু হয়েছে। Shopify subscription FROZEN করলে এই flow শুরু হয়।
+
+9. Plan-Level Discount
+billing/models/discount.server.js + billing/services/discount.service.server.js
+নির্দিষ্ট plan-এ সবার জন্য discount। দুই ধরনের: FOREVER মানে সবসময় discount থাকে, LIMITED মানে নির্দিষ্ট কয়টা billing cycle পর্যন্ত। Subscribe করার সময় active discount থাকলে সেটা automatically Shopify mutation-এ include হয়। startsAt আর expiresAt দিয়ে time-bound discount করা যায়। isActive = false করলে discount বন্ধ হয় — কিন্তু existing subscriber-দের উপর effect হয় না।
+
+10. Coupon Code
+billing/models/coupon.server.js + billing/models/coupon.server.js + billing/services/discount.service.server.js
+Shopify natively coupon support করে না — এটা আমরা নিজেরা manage করি। Merchant checkout-এ code দিলে DB-তে validate করো, তারপর সেই discount Shopify mutation-এ pass করো। Coupon-এ থাকে: code, percentage, durationLimitInIntervals, maxRedemptions (null = unlimited), startsAt, expiresAt। BillingCouponRedemption-এ unique constraint আছে [couponId, shop] — একজন merchant একটা coupon একবারই use করতে পারবে। Audit log-এ COUPON_REDEEMED লেখা হয়।
+
+11. Webhook Handling
+billing/webhooks/handlers/ + app/routes/webhooks.*.jsx
+প্রতিটা Shopify webhook topic-এর জন্য আলাদা route file। Route file শুধু authenticate করে billing module-এ delegate করে। Handler-এ প্রথমেই webhook.dedup.server.js দিয়ে duplicate check হয় — X-Shopify-Webhook-Id header BillingWebhookLog-এ unique থাকায় same webhook দুইবার process হবে না। তারপর business logic চলে। শেষে audit log লেখা হয়।
+Handle হওয়া topics: APP_SUBSCRIPTIONS_UPDATE, APP_UNINSTALLED, CUSTOMERS_DATA_REQUEST, CUSTOMERS_REDACT, SHOP_REDACT।
+
+12. Route Guard
+billing/guards/billing.guard.server.js
+যেকোনো route-এর loader-এ requireActiveSubscription(request) call করলে সেই route protect হয়ে যায়। Active subscription না থাকলে billing page-এ redirect হবে। TRIAL status-ও valid হিসেবে ধরা হয়। FROZEN বা PAUSED হলে grace period check করে। এটা দিয়ে feature-based access control-ও করা যাবে — কোন plan কোন feature পাবে সেটা config-এ define করে guard-এ check করো।
+
+13. Installation Tracking
+billing/models/installation.server.js
+App install হলে BillingInstallation তৈরি হয়, isActive = true। Uninstall হলে uninstalledAt set হয়, isActive = false। এটা দিয়ে জানা যায় কতজন active merchant আছে, কে কখন uninstall করেছে, re-install করলে কতদিন পরে করেছে। Audit log-এ APP_INSTALLED আর APP_UNINSTALLED লেখা হয়।
+
+14. Audit Log
+billing/models/audit.server.js
+Immutable event log — কখনো update বা delete হবে না। প্রতিটা billing action-এ একটা entry তৈরি হয়। source field দিয়ে বোঝা যায় কাজটা merchant করেছে নাকি webhook-এ এসেছে। payload-এ সেই সময়ের full context JSON আকারে থাকে। Shop always denormalized থাকে — session delete হলেও audit log query করা যাবে। Debugging, dispute resolution, আর revenue reconciliation-এ এটা কাজে আসে।
+
+15. GDPR Compliance
+billing/webhooks/handlers/gdpr/
+App Store-এ submit করার আগে এই তিনটা mandatory: CUSTOMERS_DATA_REQUEST মানে Shopify জানতে চাইছে এই customer-এর কী কী data তোমার কাছে আছে, CUSTOMERS_REDACT মানে ওই customer-এর data delete করো, SHOP_REDACT মানে shop uninstall করেছে তাদের সব data delete করো। প্রতিটা request BillingGdprRequest-এ save হয়, process হলে status PROCESSED হয়।
+
+16. Retry Logic
+billing/utils/retry.js
+Shopify API call fail হলে automatic retry হবে। Exponential backoff মানে প্রথমবার 1 সেকেন্ড wait, তারপর 2, তারপর 4 — এভাবে বাড়তে থাকে। Jitter মানে সব request একসাথে retry না করে random delay যোগ হয়। 429 (rate limit), 500, 503 error-এ retry হবে। 400, 404 error-এ retry হবে না কারণ এগুলো logic error। Maximum attempt configurable। এটা সব Shopify API call-এ wrap করে use হবে।
+
+17. Money Utilities
+billing/utils/money.js
+toCents(9.99) → 999, toDollars(999) → 9.99, formatMoney(999, "USD") → "$9.99"। সব price DB-তে cents-এ store হয়, display করার সময় dollars-এ convert হয়। Float arithmetic bug এড়াতে এটা mandatory।
+
+18. Idempotency
+billing/utils/idempotency.js
+প্রতিটা charge, usage record, subscription create-এ unique key তৈরি হয়। Same key দিয়ে দুইবার call করলে Shopify দ্বিতীয়বার charge করে না। DB-তেও idempotencyKey unique constraint আছে। Network error-এ retry করলেও double charge হবে না।
+
+Summary Table
+Featureকোথায়কী করেPlan managementmodels/planPlan CRUDSubscriptionservices/subscribeCreate, upgrade, downgradeTrialconfig + subscribeFree period before chargeUsage billingservices/usageMetered charge reportOne-time chargeservices/oneTimeChargeSingle purchaseGrace periodservices/graceBuffer after payment failPlan discountmodels/discountAuto-apply on subscribeCoupon codemodels/couponMerchant-redeemable codeWebhookwebhooks/handlersShopify event processingRoute guardguards/billingSubscription checkInstallationmodels/installationInstall/uninstall trackAudit logmodels/auditImmutable event historyGDPRwebhooks/gdprApp Store mandatoryRetryutils/retryAPI fault toleranceMoneyutils/moneyCents/dollars convertIdempotencyutils/idempotencyDuplicate prevention

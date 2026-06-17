@@ -1,0 +1,347 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Session (Shopify default — DO NOT MODIFY) ────────────────────────────────
+// Auto-managed by @shopify/shopify-app-remix. Never edit this model.
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+
+  subscriptions  BillingSubscription[]
+  oneTimeCharges BillingOneTimeCharge[]
+  auditLogs      BillingAuditLog[]
+}
+
+// ─── Installation ─────────────────────────────────────────────────────────────
+// Tracks app install/uninstall lifecycle per merchant shop.
+// Updated via APP_UNINSTALLED webhook.
+
+model BillingInstallation {
+  id            String    @id @default(cuid())
+  shop          String    @unique
+  installedAt   DateTime  @default(now())
+  uninstalledAt DateTime?
+  isActive      Boolean   @default(true)
+
+  @@index([shop])
+  @@index([isActive])
+}
+
+// ─── Plan catalog ─────────────────────────────────────────────────────────────
+// Defines available billing plans. Price is always stored in USD cents.
+// e.g. $9.99/month → price: 999, currency: "USD"
+// Shopify automatically converts to the merchant's local billing currency.
+
+model BillingPlan {
+  id          String   @id @default(cuid())
+  name        String
+  interval    String // "EVERY_30_DAYS" | "ANNUAL"
+  price       Int // USD cents — Shopify converts to merchant's local currency
+  currency    String   @default("USD") // always "USD" for Shopify Billing API
+  trialDays   Int      @default(0)
+  usageCapped Boolean  @default(false)
+  usageCap    Int? // USD cents; null = no cap
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subscriptions BillingSubscription[]
+  discounts     BillingDiscount[]
+
+  @@index([isActive])
+}
+
+// ─── Subscriptions ────────────────────────────────────────────────────────────
+// One active subscription per shop at any time (Shopify enforces this).
+// Status mirrors Shopify's AppSubscriptionStatus enum.
+// Price stored in USD cents at the time of subscription creation.
+
+model BillingSubscription {
+  id                    String      @id @default(cuid())
+  sessionId             String
+  session               Session     @relation(fields: [sessionId], references: [id])
+  shop                  String // denormalized for fast queries without join
+  shopifySubscriptionId String      @unique
+  planId                String
+  plan                  BillingPlan @relation(fields: [planId], references: [id])
+
+  // "PENDING" | "ACTIVE" | "TRIAL" | "CANCELLED" |
+  // "PAUSED"  | "FROZEN" | "EXPIRED" | "DECLINED"
+  status             String    @default("PENDING")
+  interval           String // "EVERY_30_DAYS" | "ANNUAL"
+  price              Int // USD cents at time of subscription
+  currency           String    @default("USD")
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  cancelledAt        DateTime?
+  pausedAt           DateTime?
+  gracePeriodEndsAt  DateTime? // access allowed until this date after payment failure
+  dunningStartedAt   DateTime? // when payment recovery process began
+  test               Boolean   @default(false) // true in development / test mode
+  idempotencyKey     String?   @unique
+  metadata           Json?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  pendingCapAmount    Int?
+  pendingCapUpdatedAt DateTime?
+
+  usageRecords BillingUsageRecord[]
+  auditLogs    BillingAuditLog[]
+  charges      BillingOneTimeCharge[]
+
+  @@index([shop])
+  @@index([status])
+  @@index([shopifySubscriptionId])
+  @@index([shop, status]) // primary lookup: "does this shop have an active sub?"
+  @@index([sessionId])
+}
+
+// ─── Usage records ────────────────────────────────────────────────────────────
+// Created when reporting metered usage to Shopify.
+// Only valid on subscriptions with a usage-capped line item.
+// Price stored in USD cents.
+
+model BillingUsageRecord {
+  id             String              @id @default(cuid())
+  subscriptionId String
+  subscription   BillingSubscription @relation(fields: [subscriptionId], references: [id])
+  shopifyUsageId String?             @unique // returned by Shopify after reporting
+  description    String
+  price          Int // USD cents
+  currency       String              @default("USD")
+  idempotencyKey String              @unique // prevents double-reporting
+  createdAt      DateTime            @default(now())
+
+  @@index([subscriptionId])
+  @@index([idempotencyKey])
+}
+
+// ─── One-time charges ─────────────────────────────────────────────────────────
+// Used for single purchases outside of a recurring subscription.
+// Price stored in USD cents.
+
+model BillingOneTimeCharge {
+  id              String               @id @default(cuid())
+  sessionId       String
+  session         Session              @relation(fields: [sessionId], references: [id])
+  shop            String // denormalized for fast queries without join
+  subscriptionId  String?
+  subscription    BillingSubscription? @relation(fields: [subscriptionId], references: [id])
+  shopifyChargeId String?              @unique
+  name            String
+  price           Int // USD cents
+  currency        String               @default("USD")
+
+  // "PENDING" | "ACCEPTED" | "DECLINED" | "EXPIRED"
+  status         String   @default("PENDING")
+  returnUrl      String
+  test           Boolean  @default(false)
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([shop])
+  @@index([sessionId])
+  @@index([idempotencyKey])
+}
+
+// ─── Plan discounts ───────────────────────────────────────────────────────────
+// Attached to a plan and applied automatically at subscription time.
+// Shopify supports percentage discounts only (no flat amount via Billing API).
+// durationLimitInIntervals: null = discount applies forever.
+
+model BillingDiscount {
+  id     String      @id @default(cuid())
+  planId String
+  plan   BillingPlan @relation(fields: [planId], references: [id])
+
+  // "FOREVER" | "LIMITED"
+  type                     String
+  percentage               Float // e.g. 20.0 = 20% off
+  durationLimitInIntervals Int? // null = forever; e.g. 3 = first 3 billing cycles
+  isActive                 Boolean   @default(true)
+  startsAt                 DateTime? // null = active immediately
+  expiresAt                DateTime? // null = no expiry
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  @@index([planId])
+  @@index([isActive])
+}
+
+// ─── Coupon codes ─────────────────────────────────────────────────────────────
+// Merchant-redeemable codes that apply a discount at subscription time.
+// Shopify doesn't natively support coupon codes — we manage them ourselves
+// and pass the resulting discount in the AppSubscriptionCreate mutation.
+
+model BillingCoupon {
+  id                       String    @id @default(cuid())
+  code                     String    @unique // e.g. "LAUNCH20" — case-insensitive lookup recommended
+  percentage               Float // e.g. 20.0 = 20% off
+  durationLimitInIntervals Int? // null = forever
+  maxRedemptions           Int? // null = unlimited
+  redemptionCount          Int       @default(0)
+  isActive                 Boolean   @default(true)
+  startsAt                 DateTime?
+  expiresAt                DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  redemptions BillingCouponRedemption[]
+
+  @@index([code])
+  @@index([isActive])
+}
+
+// ─── Coupon redemptions ───────────────────────────────────────────────────────
+// Records which shop redeemed which coupon and on which subscription.
+// Unique constraint prevents a shop from using the same coupon twice.
+
+model BillingCouponRedemption {
+  id             String        @id @default(cuid())
+  couponId       String
+  coupon         BillingCoupon @relation(fields: [couponId], references: [id])
+  shop           String
+  subscriptionId String
+  redeemedAt     DateTime      @default(now())
+
+  @@unique([couponId, shop]) // one redemption per coupon per shop
+  @@index([shop])
+  @@index([couponId])
+}
+
+// ─── Webhook deduplication ────────────────────────────────────────────────────
+// Shopify may deliver the same webhook more than once.
+// Store the X-Shopify-Webhook-Id header value and check before processing.
+
+model BillingWebhookLog {
+  id          String   @id @default(cuid())
+  shopifyId   String   @unique // X-Shopify-Webhook-Id header
+  topic       String // e.g. "app_subscriptions/update"
+  shop        String
+  processedAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+// ─── Audit log ────────────────────────────────────────────────────────────────
+// Immutable event log for all billing activity.
+// Written on every state change — never updated or deleted.
+// source: "app" = triggered by merchant action; "webhook" = triggered by Shopify.
+
+model BillingAuditLog {
+  id             String               @id @default(cuid())
+  sessionId      String?
+  session        Session?             @relation(fields: [sessionId], references: [id])
+  shop           String // denormalized — queryable even if session is deleted
+  subscriptionId String?
+  subscription   BillingSubscription? @relation(fields: [subscriptionId], references: [id])
+
+  // Event types:
+  // "SUBSCRIPTION_CREATED"      | "SUBSCRIPTION_ACTIVATED"   | "SUBSCRIPTION_CANCELLED"
+  // "SUBSCRIPTION_UPDATED"      | "SUBSCRIPTION_PAUSED"      | "SUBSCRIPTION_RESUMED"
+  // "SUBSCRIPTION_UPGRADED"     | "SUBSCRIPTION_DOWNGRADED"  | "TRIAL_STARTED"
+  // "TRIAL_ENDED"               | "USAGE_RECORD_CREATED"     | "ONE_TIME_CHARGE_CREATED"
+  // "ONE_TIME_CHARGE_ACCEPTED"  | "COUPON_REDEEMED"          | "WEBHOOK_RECEIVED"
+  // "DUPLICATE_BLOCKED"         | "APP_INSTALLED"            | "APP_UNINSTALLED"
+  // "GRACE_PERIOD_STARTED"      | "GRACE_PERIOD_ENDED"
+  event     String
+  payload   Json
+  source    String   @default("app") // "app" | "webhook"
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+  @@index([sessionId])
+  @@index([subscriptionId])
+  @@index([event])
+  @@index([createdAt])
+}
+
+// ─── GDPR requests ────────────────────────────────────────────────────────────
+// Required by Shopify App Store review.
+// Must handle all 3 webhook topics before submitting for review.
+// https://shopify.dev/docs/apps/launch/privacy-requirements
+
+model BillingGdprRequest {
+  id   String @id @default(cuid())
+  shop String
+
+  // "CUSTOMER_DATA_REQUEST" | "CUSTOMER_REDACT" | "SHOP_REDACT"
+  type    String
+  payload Json
+
+  // "PENDING" | "PROCESSED"
+  status    String   @default("PENDING")
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+  @@index([type])
+  @@index([status])
+}
+
+// ─── Billing Admin Users ──────────────────────────────────────────────────────
+// Dashboard users who can access the billing admin panel.
+
+model BillingAdminUser {
+  id          String    @id @default(cuid())
+  shopDomain  String    @unique @default("admin.myshopify.com") // e.g. "novaalab-app-test.myshopify.com"
+  isActive    Boolean   @default(true)
+  isDefault   Boolean   @default(false) // env থেকে আসা default admin
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([shopDomain])
+  @@index([isActive])
+}
+
+// ─── Billing Config ───────────────────────────────────────────────────────────
+// Runtime-configurable settings for the billing module.
+// shop = null  → global default
+// shop = "xyz.myshopify.com" → per-shop override (takes priority over global)
+//
+// Known keys:
+//   grace_period_days      Int     default: 3
+//   allow_free_plan        Boolean default: true
+//   billing_test_mode      Boolean default: false (production)
+//   trial_warning_days     Int     default: 2
+//   usage_warning_percent  Int     default: 80
+
+model BillingConfig {
+  id        String   @id @default(cuid())
+  key       String
+  value     Json
+  shop      String? // null = global, shop domain = per-shop override
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([key, shop])
+  @@index([shop])
+  @@index([key])
+}

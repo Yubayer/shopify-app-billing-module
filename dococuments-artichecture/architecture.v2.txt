@@ -1,0 +1,57 @@
+app/
+│
+├── billing/                                        ← 📦 reusable module
+│   ├── config/
+│   │   └── billing.config.js                      ← plan definitions, trial days
+│   ├── constants/
+│   │   └── billing.constants.js                   ← SUBSCRIPTION_STATUS, BILLING_EVENTS
+│   ├── errors/
+│   │   └── billing.errors.js                      ← custom error classes
+│   ├── models/                                     ← DB only, no business logic
+│   │   ├── plan.server.js
+│   │   ├── subscription.server.js
+│   │   ├── usage.server.js
+│   │   ├── oneTimeCharge.server.js
+│   │   ├── installation.server.js
+│   │   ├── discount.server.js
+│   │   ├── coupon.server.js
+│   │   └── audit.server.js
+│   ├── services/                                   ← Shopify API + DB একসাথে
+│   │   ├── subscribe.server.js
+│   │   ├── cancel.server.js
+│   │   ├── usage.service.server.js
+│   │   ├── oneTimeCharge.service.server.js
+│   │   ├── discount.service.server.js
+│   │   └── grace.server.js
+│   ├── webhooks/
+│   │   └── handlers/
+│   │       ├── subscriptionUpdate.js
+│   │       ├── appUninstalled.js
+│   │       └── gdpr/
+│   │           ├── customerDataRequest.js
+│   │           ├── customerRedact.js
+│   │           └── shopRedact.js
+│   ├── guards/
+│   │   └── billing.guard.server.js                ← loader এ drop করলেই protect
+│   ├── utils/
+│   │   ├── idempotency.js
+│   │   ├── money.js                               ← cents ↔ dollars
+│   │   ├── retry.js                               ← exponential backoff
+│   │   └── webhook.dedup.server.js
+│   └── index.js                                   ← সব এখান থেকে export
+│
+├── routes/
+│   ├── _index.jsx                                 ← root redirect
+│   ├── auth.$.jsx                                 ← Shopify OAuth
+│   ├── app.jsx                                    ← embedded app shell
+│   ├── app._index.jsx                             ← dashboard
+│   ├── app.billing.jsx                            ← plan selection page
+│   ├── app.billing.return.jsx                     ← approve করলে redirect
+│   ├── webhooks.app-subscriptions-update.jsx
+│   ├── webhooks.app-uninstalled.jsx
+│   ├── webhooks.gdpr.customers-data-request.jsx
+│   ├── webhooks.gdpr.customers-redact.jsx
+│   └── webhooks.gdpr.shop-redact.jsx
+│
+├── db.server.js                                   ← Prisma client singleton
+└── shopify.server.js                              ← Shopify config + webhook register
